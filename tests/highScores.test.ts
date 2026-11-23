@@ -79,12 +79,12 @@ describe("repairResult", () => {
     // 10 expected notes all hit, plus 2 wrong keys: 10 right out of 12 events judged.
     const fixed = repairResult(stored({ wrong: 2 }));
     expect(fixed.accuracy).toBeCloseTo(10 / 12);
-    expect(fixed.stars).toBe(2); // no longer the 3 stars it was saved with
+    expect(fixed.stars).toBe(3); // no longer the full marks it was saved with
   });
 
   it("leaves a genuinely clean run at 100%", () => {
     expect(repairResult(stored({})).accuracy).toBe(1);
-    expect(repairResult(stored({})).stars).toBe(3);
+    expect(repairResult(stored({})).stars).toBe(5);
   });
 
   it("keeps the points, which never counted wrong notes twice", () => {
@@ -93,7 +93,12 @@ describe("repairResult", () => {
   });
 
   it("passes through a record missing its tallies rather than inventing one", () => {
-    const partial = { score: 500, accuracy: 1, stars: 3 } as ScoreResult;
+    const partial = { score: 500, accuracy: 0.9, stars: 4 } as ScoreResult;
     expect(repairResult(partial)).toEqual(partial);
+  });
+
+  it("puts a record saved out of three on the five-star scale", () => {
+    expect(repairResult({ score: 500, accuracy: 1, stars: 3 } as ScoreResult).stars).toBe(5);
+    expect(repairResult(stored({ stars: 3 })).stars).toBe(5);
   });
 });

@@ -1,7 +1,7 @@
 import type { Difficulty, HandSelection, Note, Song } from "../core/types.ts";
 import type { Conductor } from "./Conductor.ts";
 import type { AutoPlayer } from "./AutoPlayer.ts";
-import { ScoringSession, type HitResult, type ScoreResult } from "./Scoring.ts";
+import { ScoringSession, withPace, type HitResult, type ScoreResult } from "./Scoring.ts";
 import {
   advanceGate,
   findGate,
@@ -181,7 +181,7 @@ export class GameSession {
   private endLap(): void {
     if (!this.scoring || !this.config || !this.lapFromStart) return;
     this.scoring.finalize();
-    const result = this.scoring.result(this.config.difficulty);
+    const result = this.pacedResult();
     // Judged nothing at all: the loop went by untouched, which is listening rather than
     // practising. See {@link onLap}.
     if (result.perfect + result.good + result.wrong === 0) return;
@@ -300,7 +300,17 @@ export class GameSession {
     this.scoring?.finalize();
     this.state = "finished";
     if (this.scoring && this.config) {
-      this.onFinish?.(this.scoring.result(this.config.difficulty), this.lapSeconds);
+      this.onFinish?.(this.pacedResult(), this.lapSeconds);
     }
+  }
+
+  /**
+   * The score so far, with its stars rated on how fast the passage was played as well as
+   * how cleanly: the range's length at full speed against the time the lap actually took.
+   * Slowed playback and wait-mode holds both show up here as a lap that took longer.
+   */
+  private pacedResult(): ScoreResult {
+    const result = this.scoring!.result(this.config!.difficulty);
+    return withPace(result, this.rangeEnd - this.rangeStart, this.lapSeconds);
   }
 }

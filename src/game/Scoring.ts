@@ -56,7 +56,13 @@ export interface ScoreResult {
   avgTimingMs: number;
   /** Final points (after difficulty multiplier and wrong-note penalty, floored at 0). */
   score: number;
-  /** 0-3 star rating derived from accuracy. */
+  /**
+   * How close to full speed the run was played, 0-1: the passage's length at the song's own
+   * tempo over the wall-clock time it actually took. Absent on runs saved before pace was
+   * measured, which are treated as full speed.
+   */
+  pace?: number;
+  /** 0-{@link MAX_STARS} star rating derived from accuracy and pace. See {@link starsFor}. */
   stars: number;
 }
 
@@ -175,10 +181,39 @@ export class ScoringSession {
   }
 }
 
-/** 0-3 stars from accuracy (0-1). */
-export function starsFor(accuracy: number): number {
-  if (accuracy >= 0.95) return 3;
-  if (accuracy >= 0.8) return 2;
-  if (accuracy >= 0.5) return 1;
+/** The most stars a run can earn. */
+export const MAX_STARS = 5;
+
+/**
+ * 0-5 stars from accuracy and pace (both 0-1).
+ *
+ * The two are multiplied, so a clean run at half speed rates like a half-right run at full
+ * speed: slowing the music down (or leaning on wait mode) is how you learn a passage, and
+ * the stars are there to say how far you still have to go before you can play it as written.
+ * Five stars needs both near-perfect notes and near-full speed.
+ */
+export function starsFor(accuracy: number, pace = 1): number {
+  const rating = accuracy * Math.min(1, Math.max(0, pace));
+  if (rating >= 0.95) return 5;
+  if (rating >= 0.85) return 4;
+  if (rating >= 0.7) return 3;
+  if (rating >= 0.5) return 2;
+  if (rating >= 0.25) return 1;
   return 0;
+}
+
+/**
+ * Fraction of full speed a passage was played at: its length in song seconds over the
+ * wall-clock seconds it took, capped at 1. A lap with no measured time counts as full speed
+ * rather than as infinitely fast or infinitely slow.
+ */
+export function paceFor(passageSec: number, lapSec: number): number {
+  if (!(lapSec > 0) || !(passageSec > 0)) return 1;
+  return Math.min(1, passageSec / lapSec);
+}
+
+/** `result` with its pace recorded and its stars re-rated to take it into account. */
+export function withPace(result: ScoreResult, passageSec: number, lapSec: number): ScoreResult {
+  const pace = paceFor(passageSec, lapSec);
+  return { ...result, pace, stars: starsFor(result.accuracy, pace) };
 }

@@ -1,5 +1,5 @@
 import type { Difficulty, HandSelection } from "../core/types.ts";
-import type { ScoreResult } from "./Scoring.ts";
+import { starsFor, type ScoreResult } from "./Scoring.ts";
 
 /**
  * The record of the laps you have played.
@@ -166,7 +166,8 @@ export function parseLog(raw: string | null): Attempt[] {
       label,
       difficulty: difficulty as Difficulty,
       hand: hand as HandSelection,
-      result,
+      // Re-rated on read, so laps logged when stars went to three show on today's scale.
+      result: { ...result, stars: starsFor(result.accuracy, result.pace ?? 1) },
     });
   }
   return log.sort((a, b) => a.at - b.at);

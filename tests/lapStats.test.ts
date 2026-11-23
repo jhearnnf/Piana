@@ -179,6 +179,25 @@ describe("recording each lap of a loop", () => {
     expect(laps).toHaveLength(1);
   });
 
+  it("gives a clean lap at full speed five stars", () => {
+    playLap();
+    wrap();
+
+    expect(laps[0]!.result.pace).toBeGreaterThan(0.95);
+    expect(laps[0]!.result.stars).toBe(5);
+  });
+
+  it("marks a clean lap down for being played slowly", () => {
+    wrap(); // the lap under way began at full speed; time a fresh one
+    conductor.rate = 0.5;
+    playLap();
+    wrap();
+
+    expect(laps[0]!.result.accuracy).toBe(1);
+    expect(laps[0]!.result.pace).toBeCloseTo(0.5, 1);
+    expect(laps[0]!.result.stars).toBe(2);
+  });
+
   it("forgets the lap you abandoned by starting over", () => {
     expect(session.handleHit(60)).toBe("perfect");
     session.start(); // Restart, half way through

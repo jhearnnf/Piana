@@ -1,4 +1,4 @@
-import type { ScoreResult } from "../game/Scoring.ts";
+import { MAX_STARS, type ScoreResult } from "../game/Scoring.ts";
 
 export interface ResultsCallbacks {
   onReplay: () => void;
@@ -11,9 +11,10 @@ export interface ResultsInfo {
   best: ScoreResult | null;
 }
 
-/** Build a star string like "★★☆". */
+/** Build a star string like "★★★☆☆". */
 export function starString(stars: number): string {
-  return "★".repeat(stars) + "☆".repeat(3 - stars);
+  const filled = Math.max(0, Math.min(MAX_STARS, Math.round(stars)));
+  return "★".repeat(filled) + "☆".repeat(MAX_STARS - filled);
 }
 
 function statRow(label: string, value: string): string {
@@ -43,6 +44,7 @@ export function showResults(info: ResultsInfo, callbacks: ResultsCallbacks): () 
       ${bestLine}
       <div class="results-stats">
         ${statRow("Accuracy", `${accuracyPct}%`)}
+        ${result.pace === undefined ? "" : statRow("Speed", `${Math.round(result.pace * 100)}%`)}
         ${statRow("Perfect", String(result.perfect))}
         ${statRow("Good", String(result.good))}
         ${statRow("Missed", String(result.missed))}

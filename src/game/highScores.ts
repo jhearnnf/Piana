@@ -77,6 +77,9 @@ export function parseScoreKey(key: string): ScoreContext | null {
 /**
  * Recompute a stored result's accuracy and stars from its own counts.
  *
+ * Stars are always re-rated on read, so records saved when runs were rated out of three
+ * come back on the current five-star scale.
+ *
  * Runs saved before accuracy counted wrong notes recorded (perfect + good) / expected
  * notes, which in wait mode is always 1 — so those bests all read 100% however many wrong
  * keys were hit. Every record keeps its raw tallies, so the honest figure can be recomputed
@@ -86,11 +89,15 @@ export function parseScoreKey(key: string): ScoreContext | null {
  */
 export function repairResult(stored: ScoreResult): ScoreResult {
   const counts = [stored.perfect, stored.good, stored.totalNotes, stored.wrong];
-  if (counts.some((n) => typeof n !== "number")) return stored;
+  if (counts.some((n) => typeof n !== "number")) {
+    // No tallies to recompute accuracy from, but the stars can still be put on today's scale.
+    if (typeof stored.accuracy !== "number") return stored;
+    return { ...stored, stars: starsFor(stored.accuracy, stored.pace ?? 1) };
+  }
 
   const judged = stored.totalNotes + stored.wrong;
   const accuracy = judged === 0 ? 0 : (stored.perfect + stored.good) / judged;
-  return { ...stored, accuracy, stars: starsFor(accuracy) };
+  return { ...stored, accuracy, stars: starsFor(accuracy, stored.pace ?? 1) };
 }
 
 /** Read the stored best score for this setup, or null. */

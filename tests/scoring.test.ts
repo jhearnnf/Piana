@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Note } from "../src/core/types.ts";
-import { ScoringSession, starsFor } from "../src/game/Scoring.ts";
+import { ScoringSession, paceFor, starsFor } from "../src/game/Scoring.ts";
 
 function note(midi: number, time: number): Note {
   return { midi, time, duration: 0.5, velocity: 0.8, hand: "right" };
@@ -19,7 +19,7 @@ describe("ScoringSession", () => {
     expect(r.perfect).toBe(3);
     expect(r.missed).toBe(0);
     expect(r.accuracy).toBe(1);
-    expect(r.stars).toBe(3);
+    expect(r.stars).toBe(5);
     expect(r.maxCombo).toBe(3);
   });
 
@@ -48,7 +48,7 @@ describe("ScoringSession", () => {
     const r = s.result();
     expect(r.missed).toBe(0);
     expect(r.accuracy).toBeCloseTo(3 / 4); // not 100% -- the wrong note is judged too
-    expect(r.stars).toBe(1);
+    expect(r.stars).toBe(3);
   });
 
   it("gives a run of nothing but wrong notes zero accuracy", () => {
@@ -97,10 +97,35 @@ describe("ScoringSession", () => {
 });
 
 describe("starsFor", () => {
-  it("maps accuracy to 0-3 stars", () => {
-    expect(starsFor(1)).toBe(3);
-    expect(starsFor(0.85)).toBe(2);
-    expect(starsFor(0.6)).toBe(1);
+  it("maps accuracy to 0-5 stars", () => {
+    expect(starsFor(1)).toBe(5);
+    expect(starsFor(0.9)).toBe(4);
+    expect(starsFor(0.75)).toBe(3);
+    expect(starsFor(0.6)).toBe(2);
+    expect(starsFor(0.3)).toBe(1);
     expect(starsFor(0.2)).toBe(0);
+  });
+});
+
+describe("stars and pace", () => {
+  it("gives full marks only for a clean run at full speed", () => {
+    expect(starsFor(1, 1)).toBe(5);
+    expect(starsFor(1, 0.9)).toBe(4);
+    expect(starsFor(1, 0.75)).toBe(3);
+    expect(starsFor(1, 0.5)).toBe(2);
+    expect(starsFor(1, 0.3)).toBe(1);
+    expect(starsFor(1, 0.2)).toBe(0);
+  });
+
+  it("weighs accuracy and pace together", () => {
+    expect(starsFor(0.9, 0.9)).toBe(3); // 0.81
+    expect(starsFor(0.9, 0.5)).toBe(1); // 0.45
+  });
+
+  it("measures pace as the passage's length over the time it took, capped at full speed", () => {
+    expect(paceFor(10, 10)).toBe(1);
+    expect(paceFor(10, 20)).toBe(0.5);
+    expect(paceFor(10, 9.9)).toBe(1); // a frame quick is still full speed, not faster
+    expect(paceFor(10, 0)).toBe(1); // nothing measured: no penalty
   });
 });

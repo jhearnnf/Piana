@@ -20,7 +20,7 @@ function result(over: Partial<ScoreResult> = {}): ScoreResult {
     accuracy: 1,
     avgTimingMs: 30,
     score: 720,
-    stars: 3,
+    stars: 5,
     ...over,
   };
 }
@@ -131,6 +131,13 @@ describe("parseLog", () => {
       7,
     ];
     expect(parseLog(JSON.stringify([...bad, attempt({ at: 99 })]))).toEqual([attempt({ at: 99 })]);
+  });
+});
+
+describe("parseLog star scale", () => {
+  it("re-rates laps logged out of three on the five-star scale", () => {
+    const old = attempt({ result: result({ stars: 3 }) });
+    expect(parseLog(JSON.stringify([old]))[0]!.result.stars).toBe(5);
   });
 });
 
