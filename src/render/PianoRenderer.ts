@@ -35,6 +35,8 @@ export interface RendererTheme {
   loopMarkInk: string;
   /** Veil drawn over the music outside the marked region. */
   loopVeil: string;
+  /** The glow around a note you keep getting wrong. */
+  trouble: string;
 }
 
 /**
@@ -63,6 +65,7 @@ export const STAGE_THEME: RendererTheme = {
   loopMark: "#6bd490",
   loopMarkInk: "#0b2417",
   loopVeil: "rgba(8, 9, 13, 0.62)",
+  trouble: "#ff3b7f",
 };
 
 /**
@@ -107,6 +110,10 @@ const REPEAT_GAP = 14;
 
 /** Shortest a bar may be drawn, so trimming a tail can never erase the note. */
 const MIN_NOTE_HEIGHT = 5;
+
+/** How far the glow of a trouble note reaches, in pixels, at its faintest and strongest. */
+const TROUBLE_BLUR_MIN = 8;
+const TROUBLE_BLUR_MAX = 22;
 
 /** How far either side of a loop marker counts as grabbing it, in pixels. */
 const MARK_GRAB_PX = 8;
@@ -207,6 +214,8 @@ export class PianoRenderer {
    * Rebuilt with the song rather than searched per frame — see `noteBars.ts`.
    */
   private repeatStarts: number[] = [];
+  /** How strongly each note glows as trouble, 0..1, matching the song's notes. */
+  private trouble: readonly number[] = [];
   private lowMidi = 48; // C3
   private highMidi = 83; // B5
   private lookAheadSec = 3;
@@ -237,6 +246,12 @@ export class PianoRenderer {
   setSong(song: Song | null): void {
     this.song = song;
     this.repeatStarts = song ? nextRepeatStarts(song.notes) : [];
+    this.trouble = []; // it was about the old notes
+  }
+
+  /** Mark notes of the current song as trouble: a strength each, 0..1, or none at all. */
+  setTrouble(levels: readonly number[]): void {
+    this.trouble = levels.some((level) => level > 0) ? levels : [];
   }
 
   setVisibleRange(lowMidi: number, highMidi: number): void {
@@ -355,12 +370,12 @@ export class PianoRenderer {
     const windowStart = nowSec - TAIL_SEC;
     const windowEnd = nowSec + this.lookAheadSec;
 
-    if (!wrap) {
-      this.drawNotePass(song, nowSec, windowStart, windowEnd, 0, null);
-      return;
-    }
-    for (const offset of loopOffsets(wrap, windowStart, windowEnd)) {
-      this.drawNotePass(song, nowSec, windowStart, windowEnd, offset, wrap);
+    const offsets = wrap ? loopOffsets(wrap, windowStart, windowEnd) : [0];
+    // Every glow goes down before any bar, or it would tint the innocent note next door.
+    for (const layer of this.trouble.length > 0 ? (["glow", "bars"] as const) : (["bars"] as const)) {
+      for (const offset of offsets) {
+        this.drawNotePass(song, nowSec, windowStart, windowEnd, offset, wrap, layer);
+      }
     }
   }
 
@@ -372,9 +387,12 @@ export class PianoRenderer {
     windowEnd: number,
     offset: number,
     wrap: TimeRange | null,
+    layer: "glow" | "bars",
   ): void {
     for (let i = 0; i < song.notes.length; i++) {
       const note = song.notes[i]!;
+      const trouble = this.trouble[i] ?? 0;
+      if (layer === "glow" && trouble <= 0) continue;
       if (wrap && (note.time < wrap.start || note.time >= wrap.end)) continue;
       const time = note.time + offset;
       if (time > windowEnd || time + note.duration < windowStart) continue;
@@ -397,8 +415,31 @@ export class PianoRenderer {
       const x = key.x + inset;
       const w = key.width - inset * 2;
 
+      if (layer === "glow") {
+        this.drawTroubleGlow(x, yTop, w, height, trouble);
+        continue;
+      }
       this.drawNoteBar(x, yTop, w, height, key.isBlack, note.hand === "left" ? "left" : "right");
     }
+  }
+
+  /**
+   * The halo behind a note you keep getting wrong, brighter the more trouble it has been.
+   *
+   * Around the bar rather than on it, because the bar's own colour already says which hand
+   * and its shape which kind of key, and a trouble note is where you most need both.
+   */
+  private drawTroubleGlow(x: number, y: number, w: number, h: number, level: number): void {
+    const { ctx } = this;
+    const reach = 1.5 + 1.5 * level;
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.65 * level;
+    ctx.shadowColor = this.theme.trouble;
+    ctx.shadowBlur = TROUBLE_BLUR_MIN + (TROUBLE_BLUR_MAX - TROUBLE_BLUR_MIN) * level;
+    ctx.fillStyle = this.theme.trouble;
+    this.roundRect(x - reach, y - reach, w + reach * 2, h + reach * 2, 8);
+    ctx.fill();
+    ctx.restore();
   }
 
   /**

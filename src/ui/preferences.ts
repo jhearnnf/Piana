@@ -21,6 +21,7 @@ const ZOOM_KEY = "piana:zoom";
 const MUTED_KEY = "piana:muted";
 const VOLUME_KEY = "piana:volume";
 const WAIT_KEY = "piana:wait";
+const TROUBLE_KEY = "piana:trouble";
 const MIDI_DEVICE_KEY = "piana:midi-device";
 const INSTRUMENT_KEY = "piana:instrument";
 const TIMELINE_KEY = "piana:timeline-height";
@@ -134,6 +135,23 @@ export function loadWaitMode(): boolean {
 export function saveWaitMode(wait: boolean): void {
   try {
     localStorage.setItem(WAIT_KEY, String(wait));
+  } catch {
+    /* storage unavailable — non-fatal */
+  }
+}
+
+/** Should the notes you keep getting wrong glow? On unless it was switched off. */
+export function loadShowTrouble(): boolean {
+  try {
+    return localStorage.getItem(TROUBLE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function saveShowTrouble(show: boolean): void {
+  try {
+    localStorage.setItem(TROUBLE_KEY, String(show));
   } catch {
     /* storage unavailable — non-fatal */
   }

@@ -6,6 +6,8 @@
  * that happens to run in a window, rather than one that only runs in a window.
  */
 
+import type { Take } from "./game/pressLog.ts";
+
 /** A `.mid` handed over by the shell — from the picker, the menu, or the OS. */
 export interface OpenedSong {
   name: string;
@@ -70,6 +72,11 @@ export interface PianaDesktop {
 
   /** File ▸ Songs… (Ctrl+L) — the shell asking the app to show its song list. */
   onShowSongs(callback: () => void): void;
+
+  /** Add a take to the song's press record on disk. Not answered: nothing waits on it. */
+  recordTake(take: Take): void;
+  /** The latest of a song's takes, a line of JSON each (see `parseTakes`), or null. */
+  readTakes(song: string): Promise<string | null>;
 
   /** List the instruments in the sample library folder. */
   listInstruments(): Promise<InstrumentFolder>;

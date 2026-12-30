@@ -95,6 +95,13 @@ blue; everything else stays quiet.
   rating. Accuracy is measured over every note judged — the ones you were meant to play
   *plus* the wrong ones you played — so extra keys cost you even in Wait mode, where no
   note can go unhit. Best scores are saved per song + difficulty + hand + section.
+- **Every key press** — the desktop app also writes down each note you hit, fluff or miss,
+  with how early or late it was, including laps you abandon. It is the
+  history that trouble notes are worked out from. One file per song in `presses/` in
+  Piana's settings folder (`%APPDATA%\piana` on Windows). It never leaves your machine.
+- **Trouble notes** — the notes you keep missing, fluffing or hunting for glow pink as they
+  fall, brighter the worse they have been. Recent laps count most, so a single slip clears
+  after one clean lap and a stubborn note fades over about three. Untick it to hide the glow.
 - **🏆 Scores** — every best you've set, grouped by song, best run first. Playback pauses
   while it's open. "Clear all" wipes them (it asks once first).
 

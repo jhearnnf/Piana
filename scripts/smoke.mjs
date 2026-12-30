@@ -19,6 +19,11 @@ import { _electron as electron } from "playwright";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { Midi } = require("@tonejs/midi");
+const { pressFileName } = require("../electron/presses.cjs");
 
 const ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const SHOTS = path.join(ROOT, "dist-smoke");
@@ -939,7 +944,37 @@ await page.screenshot({ path: path.join(SHOTS, "06-scores.png") });
 await page.click("#scores-close");
 check("the scores screen closes", (await page.locator(".scores-card").count()) === 0);
 
+// Play a key and close the window mid-run: the take under way has to reach the disk anyway,
+// because closing the app is how most runs at a whole song end.
+const readTakes = () => {
+  const folder = path.join(USER_DATA, "presses");
+  if (!fs.existsSync(folder)) return [];
+  return fs
+    .readdirSync(folder)
+    .flatMap((f) => fs.readFileSync(path.join(folder, f), "utf8").trim().split("\n"))
+    .map((line) => JSON.parse(line));
+};
+const earlier = readTakes();
+check(
+  "laps are recorded press by press",
+  earlier.some((t) => t.complete && t.presses.length > 0),
+  `${earlier.length} takes on disk`,
+);
+await page.click("#restart");
+await page.waitForTimeout(300);
+if (/Play|Resume/.test((await page.textContent("#play")) ?? "")) await page.click("#play");
+await page.waitForTimeout(300);
+const beforeClosing = readTakes().length;
+await page.keyboard.press("a");
+
 await app.close();
+
+const atClose = readTakes().slice(beforeClosing);
+check(
+  "a run cut short by closing the window is still recorded",
+  atClose.length === 1 && !atClose[0].complete && atClose[0].presses.length >= 1,
+  JSON.stringify(atClose).slice(0, 200),
+);
 
 // Relaunch: the zoom, the volume and the mute switch are all meant to outlive the session,
 // which also proves localStorage works under the custom scheme.
@@ -966,6 +1001,45 @@ check(
   Math.abs(Number.parseFloat(rememberedHeight) - MAP_HEIGHT) < 2,
   `${rememberedHeight}, was ${MAP_HEIGHT}px`,
 );
+
+// Trouble notes: opening a song with a bad history has to read it back off the disk and light
+// the notes up. The history is planted: the demo's opening notes, missed five takes running.
+const DEMO = "Twinkle Twinkle Little Star";
+const demoNotes = new Midi(fs.readFileSync(path.join(ROOT, "public/samples/twinkle-twinkle.mid")))
+  .tracks.flatMap((t) => t.notes)
+  .filter((n) => n.time < 3);
+const missedAll = {
+  v: 1, at: 0, song: DEMO, difficulty: "hard", hand: "both", wait: false, speed: 1,
+  from: 0, to: 3, complete: false, seconds: 3,
+  presses: [
+    ["wrong", 1000, 21, 1, null, null],
+    ...demoNotes.map((n) => ["missed", 1000, n.midi, Math.round(n.time * 1000) / 1000]),
+  ],
+};
+fs.appendFileSync(
+  path.join(USER_DATA, "presses", pressFileName(DEMO)),
+  `${JSON.stringify(missedAll)}\n`.repeat(5),
+);
+const pinkPixels = () =>
+  reopened.evaluate(() => {
+    const canvas = document.querySelector("#stage");
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 200 && data[i + 1] < 90 && data[i + 2] > 90 && data[i + 2] < 160) count++;
+    }
+    return count;
+  });
+await reopened.selectOption("#zoom", "auto");
+await reopened.click("#demo");
+await reopened.waitForTimeout(800);
+const glowing = await pinkPixels();
+await reopened.screenshot({ path: path.join(SHOTS, "12-trouble-notes.png") });
+check("notes with a bad history glow when the song opens", glowing > 100, `${glowing} pink pixels`);
+await reopened.uncheck("#trouble");
+await reopened.waitForTimeout(150);
+const hiddenGlow = await pinkPixels();
+check("and stop when trouble notes are switched off", hiddenGlow === 0, `${hiddenGlow} pink pixels`);
 
 await second.close();
 

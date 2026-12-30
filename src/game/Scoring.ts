@@ -89,6 +89,9 @@ export class ScoringSession {
   /** Notes before this index have been resolved (matched or missed). */
   private cursor = 0;
 
+  /** Fired for each note as its window closes on it unplayed. */
+  onMiss?: (note: Note) => void;
+
   constructor(expected: readonly Note[], opts: ScoringOptions = DEFAULT_SCORING) {
     // Sorted by time so we can advance a cursor for miss detection.
     this.tracked = [...expected]
@@ -99,11 +102,16 @@ export class ScoringSession {
 
   /** Register a played note at `timeSec`. Returns how it was judged. */
   registerHit(midi: number, timeSec: number): HitResult {
+    return this.judge(midi, timeSec).result;
+  }
+
+  /** {@link registerHit}, also saying which expected note was hit (null for a wrong one). */
+  judge(midi: number, timeSec: number): { result: HitResult; note: Note | null } {
     const best = this.findMatch(midi, timeSec);
     if (best === null) {
       this.wrong++;
       this.combo = 0;
-      return "wrong";
+      return { result: "wrong", note: null };
     }
 
     const target = this.tracked[best]!;
@@ -117,7 +125,27 @@ export class ScoringSession {
     const result: HitResult = errorSec <= this.opts.perfectSec ? "perfect" : "good";
     if (result === "perfect") this.perfect++;
     else this.good++;
-    return result;
+    return { result, note: target.note };
+  }
+
+  /**
+   * The outstanding note a stray press was most likely a try at: the closest in pitch
+   * within `reachSec` of `timeSec`, and the closest in time among equals.
+   */
+  nearestPending(midi: number, timeSec: number, reachSec: number): Note | null {
+    let best: Note | null = null;
+    for (let i = this.cursor; i < this.tracked.length; i++) {
+      const { note, matched, missed } = this.tracked[i]!;
+      if (note.time > timeSec + reachSec) break;
+      if (matched || missed || note.time < timeSec - reachSec) continue;
+      const closer =
+        best === null ||
+        Math.abs(note.midi - midi) < Math.abs(best.midi - midi) ||
+        (Math.abs(note.midi - midi) === Math.abs(best.midi - midi) &&
+          Math.abs(note.time - timeSec) < Math.abs(best.time - timeSec));
+      if (closer) best = note;
+    }
+    return best;
   }
 
   /** Advance the playhead to `nowSec`, marking notes whose window has closed as missed. */
@@ -130,6 +158,7 @@ export class ScoringSession {
         t.missed = true;
         this.missed++;
         this.combo = 0;
+        this.onMiss?.(t.note);
       }
       this.cursor++;
     }

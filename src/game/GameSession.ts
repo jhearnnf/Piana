@@ -2,12 +2,14 @@ import type { Difficulty, HandSelection, Note, Song } from "../core/types.ts";
 import type { Conductor } from "./Conductor.ts";
 import type { AutoPlayer } from "./AutoPlayer.ts";
 import { ScoringSession, withPace, type HitResult, type ScoreResult } from "./Scoring.ts";
+import { round3, TakeRecorder, type Take } from "./pressLog.ts";
 import {
   advanceGate,
   findGate,
   firstGroupAtOrAfter,
   groupChords,
   splitPractice,
+  TOGETHER_SEC,
   type NoteGroup,
   type TimeRange,
 } from "./practice.ts";
@@ -33,6 +35,12 @@ export type SessionState = "idle" | "running" | "finished";
  * the smallest interruption worth noticing. See {@link GameSession.tickLapClock}.
  */
 const MAX_FRAME_SEC = 1;
+
+/**
+ * How far from a wrong press to look for the note it was meant to be, in seconds of song.
+ * Wider than the scoring window, so the right key pressed much too early is seen as that.
+ */
+const MEANT_SEC = 0.5;
 
 /**
  * Orchestrates a play-through: it decides which notes the player owns vs the app plays,
@@ -73,6 +81,21 @@ export class GameSession {
    */
   private lapFromStart = false;
 
+  /** The take being recorded, or null until the music next moves. See {@link endTake}. */
+  private take: TakeRecorder | null = null;
+  /** Where in the song the next take begins. */
+  private takeFrom = 0;
+  /** The lap clock when wait mode began holding at the current gate, or null if it isn't. */
+  private heldSinceMs: number | null = null;
+
+  /**
+   * Fired with every key press of a stretch just played, whole lap or not.
+   *
+   * Everything about the setup comes from the run itself, because a take is often ended by
+   * the very change (another song, another hand) that whoever is listening has already made.
+   */
+  onTake?: (take: Omit<Take, "v" | "at">) => void;
+
   /** Fired once when a scored run reaches the end of its range. */
   onFinish?: (result: ScoreResult, seconds: number) => void;
 
@@ -100,6 +123,7 @@ export class GameSession {
   }
 
   configure(config: SessionConfig): void {
+    this.endTake(false); // still the old run's, so before anything about it is replaced
     this.config = config;
     const { song, hand, range } = config;
     const split = splitPractice(song.notes, hand, range);
@@ -127,6 +151,7 @@ export class GameSession {
    * decision to try again as a failure.
    */
   reset(): void {
+    this.endTake(false);
     this.conductor.pause();
     this.conductor.seek(this.rangeStart);
     this.aimAt(this.rangeStart);
@@ -147,6 +172,7 @@ export class GameSession {
    * from the results screen either way.
    */
   seek(seconds: number): void {
+    this.endTake(false);
     this.conductor.seek(seconds);
     this.aimAt(this.conductor.time);
     this.lapFromStart = false; // what comes round now is part of a lap, not one
@@ -166,6 +192,7 @@ export class GameSession {
    * would otherwise be stepped over by the very carry that keeps the loop from drifting.
    */
   private startLap(): void {
+    this.endTake(true);
     this.endLap();
     this.aimAt(this.rangeStart);
     this.scoring = new ScoringSession(this.required);
@@ -186,6 +213,70 @@ export class GameSession {
     // practising. See {@link onLap}.
     if (result.perfect + result.good + result.wrong === 0) return;
     this.onLap?.(result, this.lapSeconds);
+  }
+
+  /**
+   * Hand over the take under way, if there is one with anything in it. Also called when the
+   * window is closing, which is how most runs at a whole song end.
+   *
+   * Reaching the end closes the book on notes still outstanding, so they count as missed;
+   * stopping short does not, since they were never due. Nor in wait mode, where getting to
+   * the end at all means every chord was played.
+   */
+  endTake(reachedEnd: boolean): void {
+    const take = this.take;
+    if (!take || !this.config) return;
+    this.take = null;
+    const { song, difficulty, hand, waitMode } = this.config;
+    const clockMs = this.lapSeconds * 1000;
+    if (reachedEnd && !waitMode) take.advance(Infinity, clockMs);
+    const played = take.finish(clockMs);
+    if (!played) return;
+    this.onTake?.({
+      song: song.name,
+      difficulty,
+      hand,
+      wait: waitMode,
+      speed: take.speed,
+      from: round3(take.fromSec),
+      to: round3(reachedEnd ? this.rangeEnd : this.conductor.time),
+      complete: reachedEnd && take.fromSec === this.rangeStart,
+      ...played,
+    });
+  }
+
+  /** The take under way, begun now if the music has only just started moving. */
+  private currentTake(clockMs: number): TakeRecorder {
+    this.take ??= new TakeRecorder(this.required, this.takeFrom, this.conductor.rate, clockMs);
+    return this.take;
+  }
+
+  /** The lap clock at this instant, rather than as of the last frame. */
+  private clockAt(nowMs: number): number {
+    const since = nowMs - this.lastWallMs;
+    const running = this.conductor.isPlaying() && since > 0 && since <= MAX_FRAME_SEC * 1000;
+    return this.lapSeconds * 1000 + (running ? since : 0);
+  }
+
+  /**
+   * Write a press down in the take. Called before the gate moves on, so it is recorded
+   * against the chord it answered. Keys tried out while paused are not part of the run.
+   */
+  private recordPress(midi: number, judgeSec: number | null, nowMs: number): void {
+    if (!this.conductor.isPlaying()) return;
+    const clockMs = this.clockAt(nowMs);
+    const songSec = this.conductor.time;
+    const gate = this.config?.waitMode ? this.groups[this.gateIndex] : undefined;
+    this.currentTake(clockMs).press({
+      midi,
+      clockMs,
+      songSec,
+      rate: this.conductor.rate,
+      heldMs: this.heldSinceMs === null ? 0 : clockMs - this.heldSinceMs,
+      judgeSec,
+      aimSec: gate?.time ?? songSec,
+      reachSec: gate ? TOGETHER_SEC : MEANT_SEC,
+    });
   }
 
   /** Begin timing a lap, `fromStart` saying whether it is a whole one. */
@@ -217,6 +308,8 @@ export class GameSession {
     this.gateIndex = firstGroupAtOrAfter(this.groups, seconds);
     this.gateSatisfied.clear();
     this.lastUpdateSec = seconds;
+    this.heldSinceMs = null;
+    this.takeFrom = seconds;
   }
 
   start(): void {
@@ -232,14 +325,16 @@ export class GameSession {
   }
 
   /** Forward a player key press. Returns how it was judged, or null if not in a run. */
-  handleHit(midi: number): HitResult | null {
+  handleHit(midi: number, nowMs: number = Date.now()): HitResult | null {
     if (this.state !== "running" || !this.scoring) return null;
-    if (this.config?.waitMode) return this.handleWaitHit(midi);
+    if (this.config?.waitMode) return this.handleWaitHit(midi, nowMs);
+    this.recordPress(midi, this.conductor.time, nowMs);
     return this.scoring.registerHit(midi, this.conductor.time);
   }
 
-  private handleWaitHit(midi: number): HitResult {
+  private handleWaitHit(midi: number, nowMs: number): HitResult {
     const index = findGate(this.groups, this.gateIndex, midi, this.gateSatisfied);
+    this.recordPress(midi, index === null ? null : this.groups[index]!.time, nowMs);
     // A note belonging to no gate within reach counts as wrong.
     if (index === null) return this.scoring!.registerHit(midi, this.conductor.time);
 
@@ -249,7 +344,9 @@ export class GameSession {
     // Judge at the ideal time: wait-mode rewards correctness, not reaction speed.
     const result = this.scoring!.registerHit(midi, this.groups[index]!.time);
 
-    this.gateIndex = advanceGate(this.groups, this.gateIndex, this.gateSatisfied);
+    const next = advanceGate(this.groups, this.gateIndex, this.gateSatisfied);
+    if (next !== this.gateIndex) this.heldSinceMs = null;
+    this.gateIndex = next;
     // Gates left behind can't be revisited; drop them so the map stays the size of the reach.
     for (const passed of this.gateSatisfied.keys()) {
       if (passed < this.gateIndex) this.gateSatisfied.delete(passed);
@@ -266,14 +363,18 @@ export class GameSession {
   update(nowSec: number, nowMs: number = Date.now()): void {
     this.tickLapClock(nowMs);
     if (this.state !== "running") return;
+    const clockMs = this.lapSeconds * 1000;
+    const take = this.conductor.isPlaying() ? this.currentTake(clockMs) : null;
 
     if (this.config?.waitMode) {
       const group = this.groups[this.gateIndex];
       if (group && nowSec >= group.time) {
         this.conductor.seek(group.time); // hold at the gate until the chord is played
+        this.heldSinceMs ??= clockMs;
       }
     } else {
       this.scoring?.update(nowSec);
+      take?.advance(nowSec, clockMs);
     }
 
     // Looping practice never ends; a scored run finishes at the end of its range.
@@ -299,6 +400,7 @@ export class GameSession {
     this.conductor.pause();
     this.scoring?.finalize();
     this.state = "finished";
+    this.endTake(true);
     if (this.scoring && this.config) {
       this.onFinish?.(this.pacedResult(), this.lapSeconds);
     }

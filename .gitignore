@@ -10,3 +10,6 @@ dist-smoke
 
 # Marketing video work (scripts, MIDI, Blender files, renders): kept local only.
 marketing/
+
+# Source audio waiting to be turned into MIDI: other people's recordings, never committed.
+songs_to_convert/

@@ -44,6 +44,15 @@ contextBridge.exposeInMainWorld('piana', {
   /** File ▸ Songs… (Ctrl+L) — the shell asking the app to show its song list. */
   onShowSongs: (cb) => ipcRenderer.on('songs:show', () => cb()),
 
+  /**
+   * Add a take to the song's press record. Sent rather than invoked, because the last one
+   * goes out as the window closes and there is nobody left to hear an answer.
+   */
+  recordTake: (take) => ipcRenderer.send('presses:record', take),
+
+  /** The latest of a song's takes, as lines of JSON, or null if it has none. */
+  readTakes: (song) => ipcRenderer.invoke('presses:read', song),
+
   /** The instruments in the sample library folder: `{ folder, names, error? }`. */
   listInstruments: () => ipcRenderer.invoke('instruments:list'),
 

@@ -26,6 +26,7 @@ const { listMidiNames, resolveInFolder } = require('./library.cjs');
 const {
   buildSampleMap, listInstrumentNames, resolveInstrument, resolveSample,
 } = require('./instruments.cjs');
+const { pressFileName, pressLine } = require('./presses.cjs');
 const { menuTemplate } = require('./menu.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -392,6 +393,54 @@ async function readSample(instrument, file) {
   }
 }
 
+// ----------------------------------------------------------------- presses
+
+/**
+ * Add a take to its song's file.
+ *
+ * Synchronous on purpose: the last take of a session arrives while the window is closing,
+ * and a write still in flight when the app quits is a write that did not happen. It is
+ * tens of kilobytes at the end of a lap, off the thread that draws.
+ */
+function recordTake(take) {
+  const line = pressLine(take);
+  if (line === null) return;
+  const folder = path.join(app.getPath('userData'), 'presses');
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.appendFileSync(path.join(folder, pressFileName(take.song)), line);
+  } catch (err) {
+    console.error('Could not record a take:', err.message);
+  }
+}
+
+/** How much of a song's record is read back. Months of takes, and quick to parse. */
+const MAX_PRESSES_READ = 4 * 1024 * 1024;
+
+/**
+ * The latest of a song's takes as they lie in the file, or null if there are none.
+ *
+ * Synchronous so that it answers in turn: it holds every take sent before it was asked for
+ * and none sent after, and the app can add the later ones without counting any twice.
+ */
+function readTakes(song) {
+  if (typeof song !== 'string' || song === '') return null;
+  let fd = null;
+  try {
+    fd = fs.openSync(path.join(app.getPath('userData'), 'presses', pressFileName(song)), 'r');
+    const { size } = fs.fstatSync(fd);
+    const length = Math.min(size, MAX_PRESSES_READ);
+    const buf = Buffer.alloc(length);
+    const read = fs.readSync(fd, buf, 0, length, size - length);
+    return buf.toString('utf8', 0, read);
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.error('Could not read takes:', err.message);
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 // -------------------------------------------------------------------- menu
 
 function showAbout() {
@@ -606,6 +655,8 @@ ipcMain.handle('songs:list', () => listSongFolder());
 ipcMain.handle('songs:folder', () => chooseSongFolder());
 ipcMain.handle('songs:open', (_event, name) => openSongFromFolder(name));
 ipcMain.handle('songs:read', (_event, name) => readSongFromFolder(name));
+ipcMain.on('presses:record', (_event, take) => recordTake(take));
+ipcMain.handle('presses:read', (_event, song) => readTakes(song));
 ipcMain.handle('instruments:list', () => listInstruments());
 ipcMain.handle('instruments:folder', () => chooseInstrumentFolder());
 ipcMain.handle('instruments:map', (_event, name) => readInstrumentMap(name));

@@ -23,6 +23,8 @@ import { AutoPlayer } from "../game/AutoPlayer.ts";
 import { SongPreview } from "../game/SongPreview.ts";
 import { GameSession } from "../game/GameSession.ts";
 import type { TimeRange } from "../game/practice.ts";
+import type { Take } from "../game/pressLog.ts";
+import { addTake, parseTakes, troubleLevels, type TroubleMap } from "../game/trouble.ts";
 import {
   clearBests,
   getBest,
@@ -91,6 +93,7 @@ import {
   loadInstruments,
   loadMidiDevice,
   loadMuted,
+  loadShowTrouble,
   loadVolume,
   loadWaitMode,
   loadZoom,
@@ -98,6 +101,7 @@ import {
   saveInstruments,
   saveMidiDevice,
   saveMuted,
+  saveShowTrouble,
   saveTimelineHeight,
   saveVolume,
   saveWaitMode,
@@ -209,6 +213,7 @@ const TEMPLATE = `
 
     <div class="toggles">
       <label class="chip"><input type="checkbox" id="wait" checked /> Wait mode</label>
+      <label class="chip" title="Make the notes you keep getting wrong glow, fading as you get them right"><input type="checkbox" id="trouble" checked /> Trouble notes</label>
     </div>
 
     <label class="setting">
@@ -392,6 +397,13 @@ export class App {
    * few seconds of practice.
    */
   private practiceLog: Attempt[] = [];
+  /** Which notes of the open song keep going wrong. See {@link loadTrouble}. */
+  private trouble: TroubleMap = new Map();
+  /** Takes played while the song's history is still being read, or null once it is in. */
+  private earlyTakes: Take[] | null = null;
+  /** Bumped by every song opened, so a slow read cannot land on the next one. */
+  private troubleToken = 0;
+  private showTrouble = true;
   /** Whether the name box is open, and whether it is naming a new loop or an old one. */
   private naming: "new" | "rename" | null = null;
   /**
@@ -418,6 +430,8 @@ export class App {
     this.session = new GameSession(this.conductor, this.autoPlayer);
     this.session.onFinish = (result, seconds) => this.handleFinish(result, seconds);
     this.session.onLap = (result, seconds) => this.recordRun(result, seconds);
+    // Every key press, kept by the shell as files. A browser tab has nowhere with the room.
+    this.session.onTake = (take) => this.recordTake({ v: 1, at: Date.now(), ...take });
 
     this.el = {
       file: root.querySelector("#file")!,
@@ -429,6 +443,7 @@ export class App {
       section: root.querySelector("#section")!,
       loop: root.querySelector("#loop")!,
       wait: root.querySelector("#wait")!,
+      trouble: root.querySelector("#trouble")!,
       library: root.querySelector("#library")!,
       tracks: root.querySelector("#tracks")!,
       scores: root.querySelector("#scores")!,
@@ -471,6 +486,8 @@ export class App {
     this.setVolume(loadVolume());
     this.setMuted(loadMuted());
     this.setWaitMode(loadWaitMode());
+    this.showTrouble = loadShowTrouble();
+    (this.el.trouble as HTMLInputElement).checked = this.showTrouble;
     this.setTimelineHeight(loadTimelineHeight());
     this.wireInputs(canvas);
     this.wireTimeline(timelineCanvas);
@@ -484,6 +501,7 @@ export class App {
     window.addEventListener("pagehide", () => {
       this.creditInstruments();
       this.saveInstrumentUses();
+      this.session.endTake(false);
     });
 
     new ResizeObserver(() => this.renderer.resize()).observe(canvas.parentElement!);
@@ -599,6 +617,11 @@ export class App {
       this.waitMode = (e.target as HTMLInputElement).checked;
       saveWaitMode(this.waitMode);
       this.rebuild();
+    });
+    (this.el.trouble as HTMLInputElement).addEventListener("change", (e) => {
+      this.showTrouble = (e.target as HTMLInputElement).checked;
+      saveShowTrouble(this.showTrouble);
+      this.drawTrouble(); // only a matter of drawing, so the run carries on
     });
     this.el.scores!.addEventListener("click", () => this.openScores());
     this.el.tracks!.addEventListener("click", () => this.openTracks());
@@ -1792,13 +1815,54 @@ export class App {
       this.endNaming();
       this.selectSection("full"); // a new song arrives whole, with no points marked on it
       this.applySavedLoops();
+      this.trouble = new Map();
       this.rebuild();
+      // After the rebuild, which is what hands over the last take of the song before: opening
+      // the same song again has to find that take already in its file.
+      void this.loadTrouble(this.baseSong.name);
       this.startPlaying();
     } catch (err) {
       this.el.songName!.textContent = "Could not read that MIDI file";
       this.el.songMeta!.textContent = "";
       console.error(err);
     }
+  }
+
+  /**
+   * Work out the song's trouble notes from everything recorded of it.
+   *
+   * Without the desktop shell there is no record, and trouble starts from nothing each time.
+   */
+  private async loadTrouble(song: string): Promise<void> {
+    const token = ++this.troubleToken;
+    const early: Take[] = [];
+    this.earlyTakes = early;
+    const raw = (await desktop()?.readTakes(song).catch(() => null)) ?? null;
+    if (token !== this.troubleToken) return;
+
+    const trouble: TroubleMap = new Map();
+    for (const take of [...parseTakes(raw, song), ...early]) addTake(trouble, take);
+    this.trouble = trouble;
+    this.earlyTakes = null;
+    this.drawTrouble();
+  }
+
+  /** Keep a take, and let it change which notes glow from the next lap on. */
+  private recordTake(take: Take): void {
+    desktop()?.recordTake(take);
+    if (take.song !== this.baseSong?.name) return; // the last of the song just closed
+    if (this.earlyTakes) {
+      this.earlyTakes.push(take);
+      return;
+    }
+    addTake(this.trouble, take);
+    this.drawTrouble();
+  }
+
+  /** Put the glow on the stage in step with what is known, and with the switch for it. */
+  private drawTrouble(): void {
+    const notes = this.showTrouble ? (this.practiceSong()?.notes ?? []) : [];
+    this.renderer.setTrouble(troubleLevels(this.trouble, notes, this.hand));
   }
 
   /**
@@ -1924,6 +1988,7 @@ export class App {
       waitMode: this.waitMode,
       loop: this.loop,
     });
+    this.drawTrouble(); // after the session, which has just handed over the take it was on
     this.el.songName!.textContent = song.name;
     this.el.songMeta!.textContent = `${song.notes.length} notes`;
     // Before the button is drawn, so it is never briefly labelled Play over a run that is
